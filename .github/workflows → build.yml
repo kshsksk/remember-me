@@ -1,0 +1,41 @@
+name: build-apk
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -q wrench-esp.zip
+      - name: Raise targetSdk and declare foreground service type
+        working-directory: wrench-esp
+        run: |
+          sed -i 's/compileSdk = 34/compileSdk = 35/; s/targetSdk = 33.*/targetSdk = 35/' app/build.gradle.kts
+          sed -i 's/8.5.2/8.6.1/' build.gradle.kts
+          sed -i 's#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />#&\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />#' app/src/main/AndroidManifest.xml
+          sed -i 's#<service android:name=".OverlayService" android:exported="false" />#<service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="overlay" /></service>#' app/src/main/AndroidManifest.xml
+          grep -n "targetSdk\|compileSdk" app/build.gradle.kts
+          grep -n "SPECIAL_USE" app/src/main/AndroidManifest.xml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build espd helper (NDK, arm64)
+        working-directory: wrench-esp
+        run: |
+          mkdir -p app/src/main/assets
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
+            -std=c++20 -O2 -static-libstdc++ \
+            -o app/src/main/assets/espd espd/espd.cpp espd/memory.cpp
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build APK
+        working-directory: wrench-esp
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WrenchESP-debug-apk
+          path: wrench-esp/app/build/outputs/apk/debug/app-debug.apk
