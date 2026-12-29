@@ -16,8 +16,69 @@ jobs:
           sed -i 's/8.5.2/8.6.1/' build.gradle.kts
           sed -i 's#<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />#&\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />#' app/src/main/AndroidManifest.xml
           sed -i 's#<service android:name=".OverlayService" android:exported="false" />#<service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="overlay" /></service>#' app/src/main/AndroidManifest.xml
-          grep -n "targetSdk\|compileSdk" app/build.gradle.kts
-          grep -n "SPECIAL_USE" app/src/main/AndroidManifest.xml
+      - name: Replace MainActivity with a visible, inset-aware layout
+        working-directory: wrench-esp
+        run: |
+          cat > app/src/main/java/dev/wrench/esp/MainActivity.kt <<'EOF'
+          package dev.wrench.esp
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+                  super.onCreate(savedInstanceState)
+                  val dp = resources.displayMetrics.density
+                  val pad = (24 * dp).toInt()
+
+                  fun pinkButton(label: String, onTap: () -> Unit) = Button(this).apply {
+                      text = label
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.rgb(255, 105, 180))
+                      setOnClickListener { onTap() }
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, (56 * dp).toInt()
+                      ).apply { topMargin = (16 * dp).toInt() }
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "WrenchESP"
+                      textSize = 24f
+                      setTextColor(Color.BLACK)
+                  }
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.WHITE)
+                      setPadding(pad, pad, pad, pad)
+                      addView(title)
+                      addView(pinkButton("start ESP") {
+                          if (!Settings.canDrawOverlays(this@MainActivity)) {
+                              startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:$packageName")))
+                          } else {
+                              startForegroundService(Intent(this@MainActivity, OverlayService::class.java))
+                          }
+                      })
+                      addView(pinkButton("stop ESP") {
+                          stopService(Intent(this@MainActivity, OverlayService::class.java))
+                      })
+                  }
+                  root.setOnApplyWindowInsetsListener { v, ins ->
+                      v.setPadding(pad, pad + ins.systemWindowInsetTop, pad, pad + ins.systemWindowInsetBottom)
+                      ins
+                  }
+                  setContentView(root)
+              }
+          }
+          EOF
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
